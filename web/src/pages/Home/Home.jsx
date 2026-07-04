@@ -49,8 +49,8 @@ export default function Home() {
               <span className="text-gradient">Peaceful.</span>
             </h1>
             <p className={styles.heroLead}>
-              Authentic Telugu <strong>పచ్చళ్లు</strong> (pickles) and snacks crafted with hand‑picked
-              ingredients. <em>Mana inti ruchulu, mee intiki</em> — మన ఇంటి రుచులు, మీ ఇంటికి.
+              Authentic Hindi <strong>अचार</strong> (pickles) and snacks crafted with hand‑picked
+              ingredients. <em>Hamare ghar ka swaad, aapke ghar tak</em> — हमारे घर का स्वाद, आपके घर तक.
             </p>
             <div className={styles.heroChips}>
               <span className={styles.chip}>Sun‑cured</span>
@@ -158,7 +158,7 @@ export default function Home() {
         <section className="section">
           <div className="container">
             <div className={styles.sectionHeader}>
-              <h2>Our Bestsellers <span className={styles.telugu}>— పాపులర్ ఐటంస్</span></h2>
+              <h2>Our Bestsellers <span className={styles.telugu}>— लोकप्रिय आइटम</span></h2>
               <Link to="/shop" className={styles.viewAll}>Shop All →</Link>
             </div>
             <div className={styles.productsGrid}>
