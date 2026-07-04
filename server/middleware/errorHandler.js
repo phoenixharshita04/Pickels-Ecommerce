@@ -5,14 +5,21 @@ function errorHandler(err, req, res, next) {
   console.error('❌ Error:', err.message);
   console.error(err.stack);
 
-  // MySQL duplicate entry
-  if (err.code === 'ER_DUP_ENTRY') {
-    return res.status(409).json({ error: 'A record with this value already exists.' });
+  // MongoDB duplicate key error
+  if (err.code === 11000) {
+    const field = Object.keys(err.keyPattern || {})[0] || 'field';
+    return res.status(409).json({ error: `A record with this ${field} already exists.` });
   }
 
-  // MySQL foreign key constraint
-  if (err.code === 'ER_NO_REFERENCED_ROW_2') {
-    return res.status(400).json({ error: 'Referenced record not found.' });
+  // Mongoose validation error
+  if (err.name === 'ValidationError') {
+    const messages = Object.values(err.errors).map(e => e.message);
+    return res.status(400).json({ error: messages.join(', ') });
+  }
+
+  // Mongoose cast error (invalid ObjectId, etc.)
+  if (err.name === 'CastError') {
+    return res.status(400).json({ error: 'Invalid ID format.' });
   }
 
   // Validation errors from express-validator

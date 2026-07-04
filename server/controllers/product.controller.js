@@ -1,4 +1,4 @@
-const db = require('../db/connection');
+const { Product, Category, Review } = require('../models');
 
 /**
  * GET /api/products
@@ -7,63 +7,64 @@ const db = require('../db/connection');
 async function getProducts(req, res, next) {
   try {
     const { category, spice, search, sort, page = 1, limit = 20, in_stock } = req.query;
-    let query = 'SELECT p.*, c.name as category_name, c.slug as category_slug FROM products p JOIN categories c ON p.category_id = c.id';
-    const conditions = [];
-    const params = [];
+    const filter = {};
 
     if (category) {
-      conditions.push('c.slug = ?');
-      params.push(category);
+      // Look up category by slug
+      const cat = await Category.findOne({ slug: category });
+      if (cat) {
+        filter.category = cat._id;
+      } else {
+        return res.json({ products: [], pagination: { page: 1, limit: 20, total: 0, totalPages: 0 } });
+      }
     }
     if (spice) {
-      conditions.push('p.spice_level = ?');
-      params.push(spice);
+      filter.spice_level = spice;
     }
     if (in_stock !== undefined) {
-      conditions.push('p.in_stock = ?');
-      params.push(in_stock === 'true' ? 1 : 0);
+      filter.in_stock = in_stock === 'true';
     }
     if (search) {
-      conditions.push('(p.name LIKE ? OR p.telugu_name LIKE ? OR p.description LIKE ?)');
-      const term = `%${search}%`;
-      params.push(term, term, term);
-    }
-
-    if (conditions.length > 0) {
-      query += ' WHERE ' + conditions.join(' AND ');
+      const regex = new RegExp(search, 'i');
+      filter.$or = [
+        { name: regex },
+        { telugu_name: regex },
+        { description: regex },
+      ];
     }
 
     // Sorting
+    let sortOption = { review_count: -1 }; // default: popularity
     switch (sort) {
-      case 'price-asc': query += ' ORDER BY p.price_250g ASC'; break;
-      case 'price-desc': query += ' ORDER BY p.price_250g DESC'; break;
-      case 'rating': query += ' ORDER BY p.rating DESC'; break;
-      case 'newest': query += ' ORDER BY p.created_at DESC'; break;
-      case 'name': query += ' ORDER BY p.name ASC'; break;
-      default: query += ' ORDER BY p.review_count DESC'; // popularity
+      case 'price-asc': sortOption = { price_250g: 1 }; break;
+      case 'price-desc': sortOption = { price_250g: -1 }; break;
+      case 'rating': sortOption = { rating: -1 }; break;
+      case 'newest': sortOption = { created_at: -1 }; break;
+      case 'name': sortOption = { name: 1 }; break;
     }
 
     // Pagination
     const parsedPage = Math.max(1, parseInt(page) || 1);
     const parsedLimit = Math.max(1, parseInt(limit) || 20);
-    const offset = (parsedPage - 1) * parsedLimit;
-    query += ' LIMIT ? OFFSET ?';
-    params.push(parsedLimit, offset);
+    const skip = (parsedPage - 1) * parsedLimit;
 
-    const [products] = await db.query(query, params);
+    const [products, total] = await Promise.all([
+      Product.find(filter)
+        .populate('category', 'name slug')
+        .sort(sortOption)
+        .skip(skip)
+        .limit(parsedLimit)
+        .lean(),
+      Product.countDocuments(filter),
+    ]);
 
-    // Get total count for pagination
-    let countQuery = 'SELECT COUNT(*) as total FROM products p JOIN categories c ON p.category_id = c.id';
-    if (conditions.length > 0) {
-      countQuery += ' WHERE ' + conditions.join(' AND ');
-    }
-    const countParams = params.slice(0, params.length - 2); // Remove limit & offset
-    const [countResult] = await db.query(countQuery, countParams);
-
-    // Parse JSON tags
+    // Shape response to match existing API contract
     const parsed = products.map(p => ({
       ...p,
-      tags: typeof p.tags === 'string' ? JSON.parse(p.tags) : p.tags || []
+      id: p._id,
+      category_name: p.category?.name || null,
+      category_slug: p.category?.slug || null,
+      category_id: p.category?._id || null,
     }));
 
     res.json({
@@ -71,9 +72,9 @@ async function getProducts(req, res, next) {
       pagination: {
         page: parsedPage,
         limit: parsedLimit,
-        total: countResult[0].total,
-        totalPages: Math.ceil(countResult[0].total / parsedLimit)
-      }
+        total,
+        totalPages: Math.ceil(total / parsedLimit),
+      },
     });
   } catch (err) {
     next(err);
@@ -85,31 +86,50 @@ async function getProducts(req, res, next) {
  */
 async function getProductBySlug(req, res, next) {
   try {
-    const [rows] = await db.query(
-      'SELECT p.*, c.name as category_name, c.slug as category_slug FROM products p JOIN categories c ON p.category_id = c.id WHERE p.slug = ?',
-      [req.params.slug]
-    );
+    const product = await Product.findOne({ slug: req.params.slug })
+      .populate('category', 'name slug')
+      .lean();
 
-    if (rows.length === 0) {
+    if (!product) {
       return res.status(404).json({ error: 'Product not found.' });
     }
 
-    const product = rows[0];
-    product.tags = typeof product.tags === 'string' ? JSON.parse(product.tags) : product.tags || [];
+    // Shape to match existing contract
+    product.id = product._id;
+    product.category_name = product.category?.name || null;
+    product.category_slug = product.category?.slug || null;
+    product.category_id = product.category?._id || null;
 
     // Get reviews for this product
-    const [reviews] = await db.query(
-      'SELECT r.*, u.name as user_name FROM reviews r JOIN users u ON r.user_id = u.id WHERE r.product_id = ? ORDER BY r.created_at DESC LIMIT 10',
-      [product.id]
-    );
+    const reviews = await Review.find({ product: product._id })
+      .populate('user', 'name')
+      .sort({ created_at: -1 })
+      .limit(10)
+      .lean();
+
+    const shapedReviews = reviews.map(r => ({
+      ...r,
+      id: r._id,
+      user_name: r.user?.name || null,
+      user_id: r.user?._id || null,
+    }));
 
     // Get related products (same category, excluding self)
-    const [related] = await db.query(
-      'SELECT p.*, c.name as category_name FROM products p JOIN categories c ON p.category_id = c.id WHERE p.category_id = ? AND p.id != ? LIMIT 4',
-      [product.category_id, product.id]
-    );
+    const related = await Product.find({
+      category: product.category?._id,
+      _id: { $ne: product._id },
+    })
+      .populate('category', 'name slug')
+      .limit(4)
+      .lean();
 
-    res.json({ product, reviews, related });
+    const shapedRelated = related.map(p => ({
+      ...p,
+      id: p._id,
+      category_name: p.category?.name || null,
+    }));
+
+    res.json({ product, reviews: shapedReviews, related: shapedRelated });
   } catch (err) {
     next(err);
   }
@@ -120,9 +140,30 @@ async function getProductBySlug(req, res, next) {
  */
 async function getCategories(req, res, next) {
   try {
-    const [categories] = await db.query(
-      'SELECT c.*, COUNT(p.id) as product_count FROM categories c LEFT JOIN products p ON p.category_id = c.id GROUP BY c.id ORDER BY c.name'
-    );
+    // Aggregate to include product count per category
+    const categories = await Category.aggregate([
+      {
+        $lookup: {
+          from: 'products',
+          localField: '_id',
+          foreignField: 'category',
+          as: 'products',
+        },
+      },
+      {
+        $project: {
+          _id: 1,
+          id: '$_id',
+          name: 1,
+          slug: 1,
+          description: 1,
+          image_url: 1,
+          product_count: { $size: '$products' },
+        },
+      },
+      { $sort: { name: 1 } },
+    ]);
+
     res.json({ categories });
   } catch (err) {
     next(err);

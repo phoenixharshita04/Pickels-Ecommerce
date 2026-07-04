@@ -1,0 +1,70 @@
+steps:
+  # 1. Build the Backend Image
+  - name: 'gcr.io/cloud-builders/docker'
+    args:
+      - 'build'
+      - '-t'
+      - '$_REGION-docker.pkg.dev/$PROJECT_ID/$_REPO/pickles-backend:$COMMIT_SHA'
+      - '-t'
+      - '$_REGION-docker.pkg.dev/$PROJECT_ID/$_REPO/pickles-backend:latest'
+      - './server'
+
+  # 2. Build the Frontend Image
+  - name: 'gcr.io/cloud-builders/docker'
+    args:
+      - 'build'
+      - '-t'
+      - '$_REGION-docker.pkg.dev/$PROJECT_ID/$_REPO/pickles-frontend:$COMMIT_SHA'
+      - '-t'
+      - '$_REGION-docker.pkg.dev/$PROJECT_ID/$_REPO/pickles-frontend:latest'
+      - './web'
+
+  # 3. Push Backend Image to Artifact Registry
+  - name: 'gcr.io/cloud-builders/docker'
+    args:
+      - 'push'
+      - '--all-tags'
+      - '$_REGION-docker.pkg.dev/$PROJECT_ID/$_REPO/pickles-backend'
+
+  # 4. Push Frontend Image to Artifact Registry
+  - name: 'gcr.io/cloud-builders/docker'
+    args:
+      - 'push'
+      - '--all-tags'
+      - '$_REGION-docker.pkg.dev/$PROJECT_ID/$_REPO/pickles-frontend'
+
+  # 5. Deploy Backend to Cloud Run
+  - name: 'gcr.io/google.com/cloudsdktool/cloud-sdk'
+    entrypoint: 'gcloud'
+    args:
+      - 'run'
+      - 'deploy'
+      - 'pickles-backend'
+      - '--image=$_REGION-docker.pkg.dev/$PROJECT_ID/$_REPO/pickles-backend:$COMMIT_SHA'
+      - '--region=$_REGION'
+      - '--platform=managed'
+      - '--allow-unauthenticated'
+      - '--set-env-vars=NODE_ENV=production,JWT_SECRET=$_JWT_SECRET'
+
+  # 6. Deploy Frontend to Cloud Run, fetching backend URL dynamically
+  - name: 'gcr.io/google.com/cloudsdktool/cloud-sdk'
+    entrypoint: 'bash'
+    args:
+      - '-c'
+      - |
+        BACKEND_URL=$(gcloud run services describe pickles-backend --platform managed --region $_REGION --format 'value(status.url)')
+        gcloud run deploy pickles-frontend \
+          --image=$_REGION-docker.pkg.dev/$PROJECT_ID/$_REPO/pickles-frontend:$COMMIT_SHA \
+          --region=$_REGION \
+          --platform=managed \
+          --allow-unauthenticated \
+          --set-env-vars=BACKEND_URL=$$BACKEND_URL
+
+images:
+  - '$_REGION-docker.pkg.dev/$PROJECT_ID/$_REPO/pickles-backend:$COMMIT_SHA'
+  - '$_REGION-docker.pkg.dev/$PROJECT_ID/$_REPO/pickles-frontend:$COMMIT_SHA'
+
+substitutions:
+  _REGION: us-central1
+  _REPO: pickles-repo
+  _JWT_SECRET: super_secret_jwt_key_12345

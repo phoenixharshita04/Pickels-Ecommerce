@@ -1,4 +1,4 @@
-const db = require('../db/connection');
+const { User } = require('../models');
 const bcrypt = require('bcryptjs');
 const { sanitizeUser } = require('../utils/helpers');
 
@@ -17,13 +17,18 @@ async function updateProfile(req, res, next) {
   try {
     const { name, phone, avatar_url } = req.body;
 
-    await db.query(
-      'UPDATE users SET name = COALESCE(?, name), phone = COALESCE(?, phone), avatar_url = COALESCE(?, avatar_url) WHERE id = ?',
-      [name || null, phone || null, avatar_url || null, req.user.id]
-    );
+    const update = {};
+    if (name) update.name = name;
+    if (phone) update.phone = phone;
+    if (avatar_url) update.avatar_url = avatar_url;
 
-    const [rows] = await db.query('SELECT * FROM users WHERE id = ?', [req.user.id]);
-    res.json({ message: 'Profile updated.', user: sanitizeUser(rows[0]) });
+    const updatedUser = await User.findByIdAndUpdate(
+      req.user._id,
+      { $set: update },
+      { new: true }
+    ).lean();
+
+    res.json({ message: 'Profile updated.', user: sanitizeUser(updatedUser) });
   } catch (err) {
     next(err);
   }
@@ -45,8 +50,8 @@ async function changePassword(req, res, next) {
     }
 
     // Verify current password
-    const [rows] = await db.query('SELECT password_hash FROM users WHERE id = ?', [req.user.id]);
-    const isMatch = await bcrypt.compare(current_password, rows[0].password_hash);
+    const user = await User.findById(req.user._id).select('password_hash');
+    const isMatch = await bcrypt.compare(current_password, user.password_hash);
     if (!isMatch) {
       return res.status(401).json({ error: 'Current password is incorrect.' });
     }
@@ -55,7 +60,7 @@ async function changePassword(req, res, next) {
     const salt = await bcrypt.genSalt(10);
     const hash = await bcrypt.hash(new_password, salt);
 
-    await db.query('UPDATE users SET password_hash = ? WHERE id = ?', [hash, req.user.id]);
+    await User.updateOne({ _id: req.user._id }, { password_hash: hash });
     res.json({ message: 'Password changed successfully.' });
   } catch (err) {
     next(err);

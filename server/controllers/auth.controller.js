@@ -1,5 +1,5 @@
 const bcrypt = require('bcryptjs');
-const db = require('../db/connection');
+const { User } = require('../models');
 const { generateToken } = require('../utils/jwt');
 const { sanitizeUser } = require('../utils/helpers');
 
@@ -18,8 +18,8 @@ async function signup(req, res, next) {
     }
 
     // Check if email already exists
-    const [existing] = await db.query('SELECT id FROM users WHERE email = ?', [email]);
-    if (existing.length > 0) {
+    const existing = await User.findOne({ email });
+    if (existing) {
       return res.status(409).json({ error: 'An account with this email already exists.' });
     }
 
@@ -28,17 +28,14 @@ async function signup(req, res, next) {
     const password_hash = await bcrypt.hash(password, salt);
 
     // Insert user
-    const [result] = await db.query(
-      'INSERT INTO users (name, email, password_hash, phone) VALUES (?, ?, ?, ?)',
-      [name, email, password_hash, phone || null]
-    );
+    const newUser = await User.create({
+      name, email, password_hash, phone: phone || null,
+    });
 
-    // Fetch created user
-    const [rows] = await db.query('SELECT * FROM users WHERE id = ?', [result.insertId]);
-    const user = sanitizeUser(rows[0]);
+    const user = sanitizeUser(newUser.toObject());
 
     // Generate token
-    const token = generateToken({ id: user.id, email: user.email, role: user.role });
+    const token = generateToken({ id: user._id, email: user.email, role: user.role });
 
     res.status(201).json({ message: 'Account created successfully', user, token });
   } catch (err) {
@@ -58,12 +55,10 @@ async function login(req, res, next) {
     }
 
     // Find user
-    const [rows] = await db.query('SELECT * FROM users WHERE email = ?', [email]);
-    if (rows.length === 0) {
+    const user = await User.findOne({ email });
+    if (!user) {
       return res.status(401).json({ error: 'Invalid email or password.' });
     }
-
-    const user = rows[0];
 
     // Compare password
     const isMatch = await bcrypt.compare(password, user.password_hash);
@@ -72,9 +67,9 @@ async function login(req, res, next) {
     }
 
     // Generate token
-    const token = generateToken({ id: user.id, email: user.email, role: user.role });
+    const token = generateToken({ id: user._id, email: user.email, role: user.role });
 
-    res.json({ message: 'Login successful', user: sanitizeUser(user), token });
+    res.json({ message: 'Login successful', user: sanitizeUser(user.toObject()), token });
   } catch (err) {
     next(err);
   }

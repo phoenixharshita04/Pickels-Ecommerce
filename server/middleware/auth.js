@@ -1,5 +1,5 @@
 const { verifyToken } = require('../utils/jwt');
-const db = require('../db/connection');
+const { User } = require('../models');
 
 /**
  * Middleware to verify JWT token and attach user to request.
@@ -16,12 +16,17 @@ async function auth(req, res, next) {
     const decoded = verifyToken(token);
 
     // Fetch user from DB to ensure they still exist
-    const [rows] = await db.query('SELECT id, name, email, phone, avatar_url, role FROM users WHERE id = ?', [decoded.id]);
-    if (rows.length === 0) {
+    const user = await User.findById(decoded.id)
+      .select('name email phone avatar_url role')
+      .lean();
+
+    if (!user) {
       return res.status(401).json({ error: 'User no longer exists.' });
     }
 
-    req.user = rows[0];
+    // Add id alias for compatibility
+    user.id = user._id;
+    req.user = user;
     next();
   } catch (err) {
     if (err.name === 'TokenExpiredError') {
@@ -40,9 +45,12 @@ async function optionalAuth(req, res, next) {
     if (header && header.startsWith('Bearer ')) {
       const token = header.split(' ')[1];
       const decoded = verifyToken(token);
-      const [rows] = await db.query('SELECT id, name, email, phone, avatar_url, role FROM users WHERE id = ?', [decoded.id]);
-      if (rows.length > 0) {
-        req.user = rows[0];
+      const user = await User.findById(decoded.id)
+        .select('name email phone avatar_url role')
+        .lean();
+      if (user) {
+        user.id = user._id;
+        req.user = user;
       }
     }
   } catch (err) {

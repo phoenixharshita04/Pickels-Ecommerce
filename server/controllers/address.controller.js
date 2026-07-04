@@ -1,15 +1,17 @@
-const db = require('../db/connection');
+const { Address } = require('../models');
 
 /**
  * GET /api/addresses
  */
 async function getAddresses(req, res, next) {
   try {
-    const [addresses] = await db.query(
-      'SELECT * FROM addresses WHERE user_id = ? ORDER BY is_default DESC, created_at DESC',
-      [req.user.id]
-    );
-    res.json({ addresses });
+    const addresses = await Address.find({ user: req.user._id })
+      .sort({ is_default: -1, created_at: -1 })
+      .lean();
+
+    // Add id alias
+    const shaped = addresses.map(a => ({ ...a, id: a._id }));
+    res.json({ addresses: shaped });
   } catch (err) {
     next(err);
   }
@@ -28,17 +30,25 @@ async function addAddress(req, res, next) {
 
     // If setting as default, unset other defaults first
     if (is_default) {
-      await db.query('UPDATE addresses SET is_default = FALSE WHERE user_id = ?', [req.user.id]);
+      await Address.updateMany({ user: req.user._id }, { is_default: false });
     }
 
-    const [result] = await db.query(
-      `INSERT INTO addresses (user_id, label, name, phone, address_line1, address_line2, city, state, pincode, is_default)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [req.user.id, label || 'Home', name, phone, address_line1, address_line2 || null, city, state, pincode, is_default || false]
-    );
+    const newAddr = await Address.create({
+      user: req.user._id,
+      label: label || 'Home',
+      name,
+      phone,
+      address_line1,
+      address_line2: address_line2 || null,
+      city,
+      state,
+      pincode,
+      is_default: is_default || false,
+    });
 
-    const [newAddr] = await db.query('SELECT * FROM addresses WHERE id = ?', [result.insertId]);
-    res.status(201).json({ message: 'Address added.', address: newAddr[0] });
+    const address = newAddr.toObject();
+    address.id = address._id;
+    res.status(201).json({ message: 'Address added.', address });
   } catch (err) {
     next(err);
   }
@@ -52,23 +62,28 @@ async function updateAddress(req, res, next) {
     const { label, name, phone, address_line1, address_line2, city, state, pincode, is_default } = req.body;
 
     // Verify ownership
-    const [existing] = await db.query('SELECT * FROM addresses WHERE id = ? AND user_id = ?', [req.params.id, req.user.id]);
-    if (existing.length === 0) {
+    const existing = await Address.findOne({ _id: req.params.id, user: req.user._id });
+    if (!existing) {
       return res.status(404).json({ error: 'Address not found.' });
     }
 
     if (is_default) {
-      await db.query('UPDATE addresses SET is_default = FALSE WHERE user_id = ?', [req.user.id]);
+      await Address.updateMany({ user: req.user._id }, { is_default: false });
     }
 
-    await db.query(
-      `UPDATE addresses SET label = ?, name = ?, phone = ?, address_line1 = ?, address_line2 = ?,
-       city = ?, state = ?, pincode = ?, is_default = ? WHERE id = ? AND user_id = ?`,
-      [label || existing[0].label, name || existing[0].name, phone || existing[0].phone,
-       address_line1 || existing[0].address_line1, address_line2 !== undefined ? address_line2 : existing[0].address_line2,
-       city || existing[0].city, state || existing[0].state, pincode || existing[0].pincode,
-       is_default !== undefined ? is_default : existing[0].is_default,
-       req.params.id, req.user.id]
+    await Address.updateOne(
+      { _id: req.params.id, user: req.user._id },
+      {
+        label: label || existing.label,
+        name: name || existing.name,
+        phone: phone || existing.phone,
+        address_line1: address_line1 || existing.address_line1,
+        address_line2: address_line2 !== undefined ? address_line2 : existing.address_line2,
+        city: city || existing.city,
+        state: state || existing.state,
+        pincode: pincode || existing.pincode,
+        is_default: is_default !== undefined ? is_default : existing.is_default,
+      }
     );
 
     res.json({ message: 'Address updated.' });
@@ -82,11 +97,8 @@ async function updateAddress(req, res, next) {
  */
 async function deleteAddress(req, res, next) {
   try {
-    const [result] = await db.query(
-      'DELETE FROM addresses WHERE id = ? AND user_id = ?',
-      [req.params.id, req.user.id]
-    );
-    if (result.affectedRows === 0) {
+    const result = await Address.deleteOne({ _id: req.params.id, user: req.user._id });
+    if (result.deletedCount === 0) {
       return res.status(404).json({ error: 'Address not found.' });
     }
     res.json({ message: 'Address deleted.' });

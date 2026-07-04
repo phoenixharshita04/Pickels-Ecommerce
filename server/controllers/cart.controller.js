@@ -1,40 +1,36 @@
-const db = require('../db/connection');
+const { CartItem, Product } = require('../models');
 
 /**
  * GET /api/cart
  */
 async function getCart(req, res, next) {
   try {
-    const [items] = await db.query(
-      `SELECT ci.*, p.name, p.telugu_name, p.slug, p.image_url, p.in_stock,
-              p.price_250g, p.price_500g, p.price_1kg
-       FROM cart_items ci
-       JOIN products p ON ci.product_id = p.id
-       WHERE ci.user_id = ?
-       ORDER BY ci.created_at DESC`,
-      [req.user.id]
-    );
+    const items = await CartItem.find({ user: req.user._id })
+      .populate('product', 'name telugu_name slug image_url in_stock price_250g price_500g price_1kg')
+      .sort({ created_at: -1 })
+      .lean();
 
     // Calculate price for each item based on size
     const cartItems = items.map(item => {
+      const p = item.product;
       let unitPrice;
       switch (item.size) {
-        case '500g': unitPrice = item.price_500g || item.price_250g * 2; break;
-        case '1kg': unitPrice = item.price_1kg || item.price_250g * 4; break;
-        default: unitPrice = item.price_250g;
+        case '500g': unitPrice = p.price_500g || p.price_250g * 2; break;
+        case '1kg': unitPrice = p.price_1kg || p.price_250g * 4; break;
+        default: unitPrice = p.price_250g;
       }
       return {
-        id: item.id,
-        product_id: item.product_id,
-        name: item.name,
-        telugu_name: item.telugu_name,
-        slug: item.slug,
-        image_url: item.image_url,
+        id: item._id,
+        product_id: p._id,
+        name: p.name,
+        telugu_name: p.telugu_name,
+        slug: p.slug,
+        image_url: p.image_url,
         size: item.size,
         quantity: item.quantity,
         unit_price: unitPrice,
         total_price: unitPrice * item.quantity,
-        in_stock: item.in_stock
+        in_stock: p.in_stock,
       };
     });
 
@@ -43,7 +39,7 @@ async function getCart(req, res, next) {
     res.json({
       items: cartItems,
       count: cartItems.length,
-      subtotal: parseFloat(subtotal.toFixed(2))
+      subtotal: parseFloat(subtotal.toFixed(2)),
     });
   } catch (err) {
     next(err);
@@ -63,23 +59,22 @@ async function addToCart(req, res, next) {
     }
 
     // Verify product exists and is in stock
-    const [product] = await db.query('SELECT id, name, in_stock FROM products WHERE id = ?', [product_id]);
-    if (product.length === 0) {
+    const product = await Product.findById(product_id);
+    if (!product) {
       return res.status(404).json({ error: 'Product not found.' });
     }
-    if (!product[0].in_stock) {
+    if (!product.in_stock) {
       return res.status(400).json({ error: 'Product is out of stock.' });
     }
 
-    // Upsert: if item already in cart with same size, update quantity
-    await db.query(
-      `INSERT INTO cart_items (user_id, product_id, quantity, size)
-       VALUES (?, ?, ?, ?)
-       ON DUPLICATE KEY UPDATE quantity = quantity + VALUES(quantity)`,
-      [req.user.id, product_id, quantity, size]
+    // Upsert: if item already in cart with same size, increment quantity
+    await CartItem.findOneAndUpdate(
+      { user: req.user._id, product: product_id, size },
+      { $inc: { quantity } },
+      { upsert: true, new: true, setDefaultsOnInsert: true }
     );
 
-    res.status(201).json({ message: `${product[0].name} added to cart.` });
+    res.status(201).json({ message: `${product.name} added to cart.` });
   } catch (err) {
     next(err);
   }
@@ -97,12 +92,13 @@ async function updateCartItem(req, res, next) {
       return res.status(400).json({ error: 'Quantity must be at least 1.' });
     }
 
-    const [result] = await db.query(
-      'UPDATE cart_items SET quantity = ? WHERE id = ? AND user_id = ?',
-      [quantity, req.params.id, req.user.id]
+    const result = await CartItem.findOneAndUpdate(
+      { _id: req.params.id, user: req.user._id },
+      { quantity },
+      { new: true }
     );
 
-    if (result.affectedRows === 0) {
+    if (!result) {
       return res.status(404).json({ error: 'Cart item not found.' });
     }
 
@@ -117,12 +113,9 @@ async function updateCartItem(req, res, next) {
  */
 async function removeFromCart(req, res, next) {
   try {
-    const [result] = await db.query(
-      'DELETE FROM cart_items WHERE id = ? AND user_id = ?',
-      [req.params.id, req.user.id]
-    );
+    const result = await CartItem.deleteOne({ _id: req.params.id, user: req.user._id });
 
-    if (result.affectedRows === 0) {
+    if (result.deletedCount === 0) {
       return res.status(404).json({ error: 'Cart item not found.' });
     }
 
@@ -138,7 +131,7 @@ async function removeFromCart(req, res, next) {
  */
 async function clearCart(req, res, next) {
   try {
-    await db.query('DELETE FROM cart_items WHERE user_id = ?', [req.user.id]);
+    await CartItem.deleteMany({ user: req.user._id });
     res.json({ message: 'Cart cleared.' });
   } catch (err) {
     next(err);

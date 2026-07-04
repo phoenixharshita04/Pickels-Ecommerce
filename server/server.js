@@ -2,6 +2,9 @@ const express = require('express');
 const cors = require('cors');
 require('dotenv').config();
 
+// Connect to MongoDB
+require('./db/connection');
+
 const errorHandler = require('./middleware/errorHandler');
 
 // Import routes
@@ -42,23 +45,8 @@ app.get('/api/health', (req, res) => {
 
 app.get('/api/seed', async (req, res) => {
   try {
-    const mysql = require('mysql2/promise');
-    const fs = require('fs');
-    const path = require('path');
-    const conn = await mysql.createConnection({
-      host: process.env.MYSQL_HOST || process.env.DB_HOST || 'localhost',
-      port: parseInt(process.env.MYSQL_PORT) || parseInt(process.env.DB_PORT) || 3306,
-      user: process.env.MYSQL_USER || process.env.DB_USER || 'root',
-      password: process.env.MYSQL_PASSWORD || process.env.DB_PASSWORD || '',
-      database: process.env.MYSQL_DATABASE || process.env.DB_NAME || 'shanti_pickles',
-      multipleStatements: true,
-      ssl: { rejectUnauthorized: false }
-    });
-    const schema = fs.readFileSync(path.join(__dirname, 'db', 'schema.sql'), 'utf8');
-    const seed = fs.readFileSync(path.join(__dirname, 'db', 'seed.sql'), 'utf8');
-    await conn.query(schema);
-    await conn.query(seed);
-    await conn.end();
+    const seed = require('./db/seed');
+    await seed();
     res.json({ message: 'Database seeded successfully on server!' });
   } catch (err) {
     res.status(500).json({ error: err.message, stack: err.stack });

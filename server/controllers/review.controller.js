@@ -1,4 +1,4 @@
-const db = require('../db/connection');
+const { Review, Product } = require('../models');
 
 /**
  * POST /api/reviews
@@ -16,39 +16,30 @@ async function addReview(req, res, next) {
     }
 
     // Check if product exists
-    const [product] = await db.query('SELECT id FROM products WHERE id = ?', [product_id]);
-    if (product.length === 0) {
+    const product = await Product.findById(product_id);
+    if (!product) {
       return res.status(404).json({ error: 'Product not found.' });
     }
 
-    // Check if user already reviewed this product
-    const [existing] = await db.query(
-      'SELECT id FROM reviews WHERE user_id = ? AND product_id = ?',
-      [req.user.id, product_id]
+    // Upsert: create or update review
+    await Review.findOneAndUpdate(
+      { user: req.user._id, product: product_id },
+      { rating, comment: comment || null },
+      { upsert: true, new: true, setDefaultsOnInsert: true }
     );
-    if (existing.length > 0) {
-      // Update existing review
-      await db.query(
-        'UPDATE reviews SET rating = ?, comment = ? WHERE user_id = ? AND product_id = ?',
-        [rating, comment || null, req.user.id, product_id]
-      );
-    } else {
-      // Insert new review
-      await db.query(
-        'INSERT INTO reviews (user_id, product_id, rating, comment) VALUES (?, ?, ?, ?)',
-        [req.user.id, product_id, rating, comment || null]
-      );
-    }
 
     // Update product rating stats
-    const [stats] = await db.query(
-      'SELECT AVG(rating) as avg_rating, COUNT(*) as count FROM reviews WHERE product_id = ?',
-      [product_id]
-    );
-    await db.query(
-      'UPDATE products SET rating = ?, review_count = ? WHERE id = ?',
-      [parseFloat(stats[0].avg_rating).toFixed(1), stats[0].count, product_id]
-    );
+    const stats = await Review.aggregate([
+      { $match: { product: product._id } },
+      { $group: { _id: null, avg_rating: { $avg: '$rating' }, count: { $sum: 1 } } },
+    ]);
+
+    if (stats.length > 0) {
+      await Product.updateOne(
+        { _id: product_id },
+        { rating: parseFloat(stats[0].avg_rating.toFixed(1)), review_count: stats[0].count }
+      );
+    }
 
     res.status(201).json({ message: 'Review submitted.' });
   } catch (err) {
@@ -61,13 +52,20 @@ async function addReview(req, res, next) {
  */
 async function getProductReviews(req, res, next) {
   try {
-    const [reviews] = await db.query(
-      `SELECT r.*, u.name as user_name, u.avatar_url
-       FROM reviews r JOIN users u ON r.user_id = u.id
-       WHERE r.product_id = ? ORDER BY r.created_at DESC`,
-      [req.params.id]
-    );
-    res.json({ reviews });
+    const reviews = await Review.find({ product: req.params.id })
+      .populate('user', 'name avatar_url')
+      .sort({ created_at: -1 })
+      .lean();
+
+    const shaped = reviews.map(r => ({
+      ...r,
+      id: r._id,
+      user_name: r.user?.name || null,
+      avatar_url: r.user?.avatar_url || null,
+      user_id: r.user?._id || null,
+    }));
+
+    res.json({ reviews: shaped });
   } catch (err) {
     next(err);
   }

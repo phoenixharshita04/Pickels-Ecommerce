@@ -14,18 +14,8 @@ services:
         value: production
       - key: JWT_SECRET
         value: super_secret_jwt_key_12345
-      - key: MYSQL_HOST
-        value: gateway01.ap-southeast-1.prod.aws.tidbcloud.com
-      - key: MYSQL_PORT
-        value: "4000"
-      - key: MYSQL_USER
-        value: RhLGi56fr86DECx.root
-      - key: MYSQL_PASSWORD
-        value: YZUGKPYZgg2MVURg
-      - key: MYSQL_DATABASE
-        value: sys
-      - key: MYSQL_SSL
-        value: "true"
+      - key: MONGODB_URI
+        sync: false
       - key: CLIENT_URL
         value: https://pickles-frontend-rt1818.onrender.com
 
@@ -39,4 +29,3 @@ services:
     envVars:
       - key: VITE_API_URL
         value: https://pickles-backend-rt1818.onrender.com/api
-

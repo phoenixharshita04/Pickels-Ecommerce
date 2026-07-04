@@ -2,18 +2,13 @@ version: '3.8'
 
 services:
   db:
-    image: mysql:8
+    image: mongo:7
     container_name: pickels_db
     restart: unless-stopped
-    environment:
-      MYSQL_ROOT_PASSWORD: secret_root_password
-      MYSQL_DATABASE: shanti_pickles
     volumes:
-      - mysql_data:/var/lib/mysql
-      # Uncomment the following line if you want to initialize the DB with a dump file on the first run
-      # - ./server/dump.sql:/docker-entrypoint-initdb.d/dump.sql
+      - mongo_data:/data/db
     ports:
-      - "3306:3306"
+      - "27017:27017"
 
   server:
     build: ./server
@@ -21,10 +16,7 @@ services:
     restart: unless-stopped
     environment:
       - PORT=5000
-      - DB_HOST=db
-      - DB_USER=root
-      - DB_PASSWORD=secret_root_password
-      - DB_NAME=shanti_pickles
+      - MONGODB_URI=mongodb://db:27017/shanti_pickles
       - JWT_SECRET=super_secret_jwt_key_12345
       - NODE_ENV=production
     ports:
@@ -42,4 +34,4 @@ services:
       - server
 
 volumes:
-  mysql_data:
+  mongo_data:

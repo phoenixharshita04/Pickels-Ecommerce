@@ -17,8 +17,8 @@ RUN rm -rf /usr/share/nginx/html/*
 # Copy the built React app from the builder stage
 COPY --from=builder /app/dist /usr/share/nginx/html
 
-# Copy our custom nginx configuration
-COPY nginx.conf /etc/nginx/conf.d/default.conf
+# Copy our custom nginx configuration template
+COPY nginx.conf /etc/nginx/templates/default.conf.template
 
 EXPOSE 80
 
